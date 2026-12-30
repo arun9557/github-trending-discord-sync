@@ -17,4 +17,4 @@ _Last updated: 2026-12-30T06:34:11Z_
 9. [pbakaus/impeccable](https://github.com/pbakaus/impeccable) (Rust · ★ 133,264 · 561 stars today) — The design vocabulary for your coding agent. Steer with polish and bolder, review with critique and audit, catch AI slop before it ships.
 10. [HeyPuter/everything](https://github.com/HeyPuter/everything) (JavaScript · ★ 18,024 · 692 stars today) — We're rebuilding and open-sourcing the world’s software from scratch.
 11. [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) (Python · ★ 277,697 · 390 stars today) — The agent that grows with you
-<!-- TRENDING_END -->
+<!-- TRENDING_END --> ..
