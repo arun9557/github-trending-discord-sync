@@ -1,5 +1,5 @@
 # github-trending-discord-sync
-Daily GitHub Trending sync to Discord #🐰github
+Daily GitHub Trending sync to Discord
 
 ## Daily GitHub Trending
 

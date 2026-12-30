@@ -28,6 +28,7 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WATCH_USERNAME: ${{ github.repository_owner }}
         run: |
           python - <<'PY'
           import json
@@ -35,7 +36,10 @@ jobs:
           import urllib.request
           from pathlib import Path
 
-          USERNAME = "arun9557"
+          USERNAME = os.environ.get("WATCH_USERNAME", "").strip()
+          if not USERNAME:
+              print("WATCH_USERNAME is not set; skipping check.")
+              raise SystemExit(0)
           STATE_PATH = Path("state/last_public_event.json")
           EVENTS_URL = f"https://api.github.com/users/{USERNAME}/events/public?per_page=30"
 

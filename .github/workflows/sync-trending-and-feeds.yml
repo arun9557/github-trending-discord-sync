@@ -101,7 +101,7 @@ jobs:
           git add trending/daily.json README.md
           git diff --staged --quiet || (git commit -m "chore: sync daily GitHub trending" && git push)
 
-      - name: Post daily trending to Discord #🐰github
+      - name: Post daily trending to Discord
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
