@@ -1,0 +1,138 @@
+name: Sync GitHub Trending & Discord
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install beautifulsoup4 requests
+
+      - name: Sync GitHub Trending to daily.json and README.md
+        run: |
+          python - << 'EOF'
+          import datetime
+          import json
+          import os
+          import re
+          import requests
+          from bs4 import BeautifulSoup
+
+          url = "https://github.com/trending?since=daily"
+          headers = {"User-Agent": "Mozilla/5.0 (compatible; GitHubTrendingSync/1.0)"}
+          resp = requests.get(url, headers=headers, timeout=30)
+          resp.raise_for_status()
+
+          soup = BeautifulSoup(resp.text, "html.parser")
+          repos = []
+          for article in soup.select("article.Box-row")[:25]:
+              h2 = article.select_one("h2 a")
+              if not h2:
+                  continue
+              href = h2.get("href", "").strip("/")
+              repo_url = f"https://github.com/{href}"
+              desc_el = article.select_one("p")
+              desc = " ".join(desc_el.get_text().split()) if desc_el else ""
+              lang_el = article.select_one('[itemprop="programmingLanguage"]')
+              lang = lang_el.get_text(strip=True) if lang_el else ""
+              stars_el = article.select_one(f'a[href="/{href}/stargazers"]')
+              stars = stars_el.get_text(strip=True) if stars_el else ""
+              today_el = article.select_one("span.d-inline-block.float-sm-right")
+              stars_today = " ".join(today_el.get_text().split()) if today_el else ""
+              repos.append({
+                  "repo": href,
+                  "url": repo_url,
+                  "description": desc,
+                  "language": lang,
+                  "stars": stars,
+                  "stars_today": stars_today,
+              })
+
+          os.makedirs("trending", exist_ok=True)
+          now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          payload = {"updated_at": now, "since": "daily", "repositories": repos}
+          with open("trending/daily.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+
+          lines = [f"_Last updated: {now}_", ""]
+          for i, r in enumerate(repos[:15], 1):
+              meta = " · ".join(x for x in [r["language"], f"★ {r['stars']}" if r["stars"] else "", r["stars_today"]] if x)
+              desc_part = f" — {r['description']}" if r["description"] else ""
+              lines.append(f"{i}. [{r['repo']}]({r['url']}) ({meta}){desc_part}")
+          block = "<!-- TRENDING_START -->\n" + "\n".join(lines) + "\n<!-- TRENDING_END -->"
+
+          readme_path = "README.md"
+          if os.path.exists(readme_path):
+              with open(readme_path, "r", encoding="utf-8") as f:
+                  readme = f.read()
+          else:
+              readme = "# github-trending-discord-sync\n"
+
+          pattern = re.compile(r"<!--\s*TRENDING_START\s*-->.*?<!--\s*TRENDING_END\s*-->", re.DOTALL)
+          if pattern.search(readme):
+              new_readme = pattern.sub(block, readme)
+          else:
+              new_readme = readme.rstrip() + "\n\n## Daily GitHub Trending\n\n" + block + "\n"
+
+          with open(readme_path, "w", encoding="utf-8") as f:
+              f.write(new_readme)
+          EOF
+
+      - name: Commit and push updated trending files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add trending/daily.json README.md
+          git diff --staged --quiet || (git commit -m "chore: sync daily GitHub trending" && git push)
+
+      - name: Post daily trending to Discord #🐰github
+        if: ${{ secrets.DISCORD_WEBHOOK_URL != '' }}
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          python - << 'EOF'
+          import json
+          import os
+          import requests
+
+          webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+          if not webhook_url:
+              print("DISCORD_WEBHOOK_URL is not set; skipping Discord post.")
+              raise SystemExit(0)
+
+          with open("trending/daily.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          repos = data.get("repositories", [])[:10]
+          desc_lines = []
+          for i, r in enumerate(repos, 1):
+              meta = " · ".join(x for x in [r.get("language"), r.get("stars_today")] if x)
+              desc_lines.append(f"**{i}. [{r['repo']}]({r['url']})**" + (f" ({meta})" if meta else ""))
+
+          embed = {
+              "title": "Daily GitHub Trending Repositories",
+              "url": "https://github.com/trending?since=daily",
+              "description": "\n".join(desc_lines)[:4000],
+              "color": 5793266,
+              "footer": {"text": f"Updated {data.get('updated_at', '')}"}
+          }
+          resp = requests.post(webhook_url, json={"embeds": [embed]}, timeout=30)
+          resp.raise_for_status()
+          print(f"Posted {len(repos)} trending repos to Discord (status {resp.status_code}).")
+          EOF
