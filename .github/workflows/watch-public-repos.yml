@@ -1,0 +1,170 @@
+name: Watch Public Repos
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: watch-public-repos
+  cancel-in-progress: false
+
+jobs:
+  watch-public-events:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Watch public events and notify Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import urllib.request
+          from pathlib import Path
+
+          USERNAME = "arun9557"
+          STATE_PATH = Path("state/last_public_event.json")
+          EVENTS_URL = f"https://api.github.com/users/{USERNAME}/events/public?per_page=30"
+
+          def load_state():
+              if STATE_PATH.exists():
+                  try:
+                      data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+                      return str(data.get("last_event_id") or "")
+                  except Exception:
+                      return ""
+              return ""
+
+          def save_state(event_id: str):
+              STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+              STATE_PATH.write_text(
+                  json.dumps({"last_event_id": event_id}, indent=2) + "\n",
+                  encoding="utf-8",
+              )
+
+          def fetch_events():
+              headers = {
+                  "Accept": "application/vnd.github+json",
+                  "User-Agent": "watch-public-repos-action",
+              }
+              token = os.environ.get("GITHUB_TOKEN", "").strip()
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              req = urllib.request.Request(EVENTS_URL, headers=headers)
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          def format_event(ev):
+              ev_type = ev.get("type")
+              repo_name = (ev.get("repo") or {}).get("name", "unknown")
+              repo_url = f"https://github.com/{repo_name}"
+              payload = ev.get("payload") or {}
+              created_at = ev.get("created_at", "")
+
+              if ev_type == "CreateEvent":
+                  ref_type = payload.get("ref_type", "item")
+                  ref = payload.get("ref")
+                  if ref_type == "repository":
+                      desc = f"Created repository **[{repo_name}]({repo_url})**"
+                  else:
+                      desc = f"Created {ref_type} `{ref}` in **[{repo_name}]({repo_url})**"
+                  return f"🆕 {desc} ({created_at})"
+
+              if ev_type == "PushEvent":
+                  ref = (payload.get("ref") or "").replace("refs/heads/", "")
+                  commits = payload.get("commits") or []
+                  count = payload.get("size") or len(commits)
+                  lines = [f"📤 Pushed {count} commit(s) to `{ref}` in **[{repo_name}]({repo_url})** ({created_at})"]
+                  for c in commits[:3]:
+                      sha = (c.get("sha") or "")[:7]
+                      msg = (c.get("message") or "").splitlines()[0][:80]
+                      lines.append(f"• `{sha}` {msg}")
+                  return "\n".join(lines)
+
+              return None
+
+          def post_discord(webhook_url: str, content: str):
+              body = json.dumps({"content": content[:1900]}).encode("utf-8")
+              req = urllib.request.Request(
+                  webhook_url,
+                  data=body,
+                  headers={
+                      "Content-Type": "application/json",
+                      "User-Agent": "watch-public-repos-action",
+                  },
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  if resp.status not in (200, 204):
+                      raise RuntimeError(f"Discord webhook returned status {resp.status}")
+
+          events = fetch_events()
+          if not events:
+              print("No public events found.")
+              raise SystemExit(0)
+
+          newest_id = str(events[0].get("id") or "")
+          last_id = load_state()
+
+          if not last_id:
+              if newest_id:
+                  save_state(newest_id)
+                  print(f"Initialized last_event_id to {newest_id}.")
+              raise SystemExit(0)
+
+          new_events = []
+          for ev in events:
+              ev_id = str(ev.get("id") or "")
+              if ev_id == last_id:
+                  break
+              if ev.get("type") in ("CreateEvent", "PushEvent"):
+                  new_events.append(ev)
+
+          if newest_id and newest_id != last_id:
+              save_state(newest_id)
+
+          if not new_events:
+              print("No new CreateEvent or PushEvent found.")
+              raise SystemExit(0)
+
+          webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip()
+          if not webhook_url:
+              print("DISCORD_WEBHOOK_URL is not set; skipping Discord notification.")
+              raise SystemExit(0)
+
+          messages = []
+          for ev in reversed(new_events):
+              formatted = format_event(ev)
+              if formatted:
+                  messages.append(formatted)
+
+          if messages:
+              header = f"**GitHub Public Activity (`{USERNAME}`)**\n"
+              post_discord(webhook_url, header + "\n\n".join(messages))
+              print(f"Posted {len(messages)} event(s) to Discord.")
+          PY
+
+      - name: Commit updated state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$(git status --porcelain state/last_public_event.json)" ]; then
+            git add state/last_public_event.json
+            git commit -m "Update last_public_event.json"
+            git push
+          else
+            echo "No state changes to commit."
+          fi
