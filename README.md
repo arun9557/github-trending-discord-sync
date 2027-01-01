@@ -1,7 +1,7 @@
 # github-trending-discord-sync
 Daily GitHub Trending sync to Discord
 
-## Daily GitHub Trending
+## Daily GitHub Trending .
 
 <!-- TRENDING_START -->
 _Last updated: 2026-12-31T14:14:46Z_
